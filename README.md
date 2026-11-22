@@ -23,7 +23,10 @@ This repository grew through the semester:
 2. **Week 5 — Database & Performance Optimization**  
    N+1 query problem, `select_related`, `prefetch_related`, `QuerySet.explain()`,
    and index optimization on 10,000+ courses.
-3. **UTS — Exam Evidence**  
+3. **Week 6 — REST API with Django Ninja**  
+   Course, Lesson, and Enrollment CRUD endpoints with schema validation,
+   query optimization, and automated API tests.
+4. **UTS — Exam Evidence**  
    Real Docker/ORM/optimization experiment outputs and the full report PDF.
 
 ## Features
@@ -31,10 +34,64 @@ This repository grew through the semester:
 - Custom user model with role (ADMIN / LECTURER / STUDENT)
 - Course catalog with lecturer (ForeignKey), lessons, enrollments
 - Assignments and student submissions with grades
+- REST API with Django Ninja: Course, Lesson, and Enrollment CRUD endpoints
+- Interactive API docs at `/api/docs`
 - Idempotent seed command (`seed_demo`)
 - Performance dataset generators (10,000 courses)
 - Query optimization scripts with captured evidence (`scripts_uts/`)
-- Unit tests (3 tests, all passing)
+- Unit tests for models and API endpoints (all passing)
+
+## REST API Endpoints (Week 6)
+
+Base URL: `http://localhost:8000/api/`. Interactive documentation: `/api/docs`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/hello` | Health/greeting check |
+| GET | `/courses?limit=20` | List courses (max 100) |
+| GET | `/courses/{id}` | Course detail |
+| POST | `/courses` | Create course |
+| PUT | `/courses/{id}` | Update whole course |
+| PATCH | `/courses/{id}` | Update part of a course |
+| DELETE | `/courses/{id}` | Delete course |
+| GET | `/courses/{id}/lessons` | Lessons of a course |
+| GET | `/lessons?limit=20` | List lessons (max 100) |
+| GET | `/lessons/{id}` | Lesson detail |
+| POST | `/lessons` | Create lesson |
+| PUT | `/lessons/{id}` | Update whole lesson |
+| PATCH | `/lessons/{id}` | Update part of a lesson |
+| DELETE | `/lessons/{id}` | Delete lesson |
+| GET | `/enrollments?limit=20` | List enrollments (max 100) |
+| POST | `/enrollments` | Enroll a student in a course |
+| DELETE | `/enrollments/{id}` | Remove an enrollment |
+
+Example request bodies:
+
+```json
+POST /api/lessons
+{
+  "course_id": 1,
+  "title": "REST API dengan Django Ninja",
+  "content": "Materi endpoint JSON",
+  "order": 6
+}
+```
+
+```json
+POST /api/enrollments
+{
+  "student_id": 2,
+  "course_id": 1
+}
+```
+
+Business rules enforced by the API:
+
+- `Lesson.order` must be unique per course; `course_id` must exist.
+- Enrollment only accepts users with role `STUDENT`; the course must exist and
+  a student cannot enroll twice in the same course.
+- List endpoints are limited (default 20, max 100) and use `select_related` /
+  `prefetch_related` to avoid N+1 queries.
 
 ## Requirements
 
