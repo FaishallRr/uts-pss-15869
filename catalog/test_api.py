@@ -1,6 +1,7 @@
 from django.test import TestCase # type: ignore[import-not-found]
 from users.models import User
 from catalog.models import Course, Lesson, Enrollment
+from users.security import create_access_token
 
 
 class CourseAPITest(TestCase):
@@ -11,6 +12,11 @@ class CourseAPITest(TestCase):
         self.course = Course.objects.create(
             code="API_TEST", title="Course API Test", lecturer=self.lecturer
         )
+        self.auth = {
+            "HTTP_AUTHORIZATION": (
+                f"Bearer {create_access_token(self.lecturer)}"
+            )
+        }
 
     def test_list_courses(self):
         response = self.client.get("/api/courses?limit=5")
@@ -37,6 +43,7 @@ class CourseAPITest(TestCase):
                 "is_active": True,
             },
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 200)
         self.course.refresh_from_db()
@@ -47,6 +54,7 @@ class CourseAPITest(TestCase):
             f"/api/courses/{self.course.id}",
             data={"title": "Judul Baru"},
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 200)
         self.course.refresh_from_db()
@@ -54,7 +62,9 @@ class CourseAPITest(TestCase):
         self.assertEqual(self.course.code, "API_TEST")
 
     def test_delete_course(self):
-        response = self.client.delete(f"/api/courses/{self.course.id}")
+        response = self.client.delete(
+            f"/api/courses/{self.course.id}", **self.auth
+        )
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Course.objects.filter(id=self.course.id).exists())
 
@@ -67,6 +77,11 @@ class LessonAPITest(TestCase):
         self.course = Course.objects.create(
             code="LESSON01", title="Course Lesson", lecturer=self.lecturer
         )
+        self.auth = {
+            "HTTP_AUTHORIZATION": (
+                f"Bearer {create_access_token(self.lecturer)}"
+            )
+        }
 
     def test_create_lesson(self):
         response = self.client.post(
@@ -78,6 +93,7 @@ class LessonAPITest(TestCase):
                 "order": 1,
             },
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["title"], "Lesson Baru")
@@ -98,6 +114,7 @@ class LessonAPITest(TestCase):
                 "order": 2,
             },
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 200)
         lesson.refresh_from_db()
@@ -108,7 +125,9 @@ class LessonAPITest(TestCase):
         lesson = Lesson.objects.create(
             course=self.course, title="Lesson Hapus", content="Hapus", order=1
         )
-        response = self.client.delete(f"/api/lessons/{lesson.id}")
+        response = self.client.delete(
+            f"/api/lessons/{lesson.id}", **self.auth
+        )
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Lesson.objects.filter(id=lesson.id).exists())
 
@@ -122,6 +141,7 @@ class LessonAPITest(TestCase):
                 "order": 1,
             },
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 404)
         self.assertFalse(
@@ -140,6 +160,11 @@ class EnrollmentAPITest(TestCase):
         self.course = Course.objects.create(
             code="ENROLL01", title="Course Enrollment", lecturer=self.lecturer
         )
+        self.auth = {
+            "HTTP_AUTHORIZATION": (
+                f"Bearer {create_access_token(self.student)}"
+            )
+        }
 
     def test_create_enrollment(self):
         response = self.client.post(
@@ -149,6 +174,7 @@ class EnrollmentAPITest(TestCase):
                 "course_id": self.course.id,
             },
             content_type="application/json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 201)
         self.assertTrue(
@@ -166,8 +192,9 @@ class EnrollmentAPITest(TestCase):
                 "course_id": self.course.id,
             },
             content_type="application/json",
+            **self.auth,
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(
             Enrollment.objects.filter(
                 student=self.student, course=self.course

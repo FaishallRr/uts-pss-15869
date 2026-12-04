@@ -35,35 +35,47 @@ This repository grew through the semester:
 - Course catalog with lecturer (ForeignKey), lessons, enrollments
 - Assignments and student submissions with grades
 - REST API with Django Ninja: Course, Lesson, and Enrollment CRUD endpoints
+- JWT authentication with role-, ownership-, and membership-based API access
+- Assignment and Submission APIs with protected grading and revision rules
 - Interactive API docs at `/api/docs`
 - Idempotent seed command (`seed_demo`)
 - Performance dataset generators (10,000 courses)
 - Query optimization scripts with captured evidence (`scripts_uts/`)
 - Unit tests for models and API endpoints (all passing)
 
-## REST API Endpoints (Week 6)
+## REST API Endpoints (Weeks 6–8)
 
 Base URL: `http://localhost:8000/api/`. Interactive documentation: `/api/docs`.
 
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/hello` | Health/greeting check |
+| POST | `/auth/login` | Login and receive a JWT |
+| GET | `/auth/me` | Current identity (Bearer token required) |
 | GET | `/courses?limit=20` | List courses (max 100) |
 | GET | `/courses/{id}` | Course detail |
 | POST | `/courses` | Create course |
 | PUT | `/courses/{id}` | Update whole course |
 | PATCH | `/courses/{id}` | Update part of a course |
 | DELETE | `/courses/{id}` | Delete course |
-| GET | `/courses/{id}/lessons` | Lessons of a course |
-| GET | `/lessons?limit=20` | List lessons (max 100) |
-| GET | `/lessons/{id}` | Lesson detail |
-| POST | `/lessons` | Create lesson |
-| PUT | `/lessons/{id}` | Update whole lesson |
-| PATCH | `/lessons/{id}` | Update part of a lesson |
-| DELETE | `/lessons/{id}` | Delete lesson |
-| GET | `/enrollments?limit=20` | List enrollments (max 100) |
-| POST | `/enrollments` | Enroll a student in a course |
-| DELETE | `/enrollments/{id}` | Remove an enrollment |
+| GET | `/courses/{id}/lessons` | Lessons of a course (Bearer token required) |
+| GET | `/lessons?limit=20` | List accessible lessons (Bearer token required) |
+| GET | `/lessons/{id}` | Lesson detail (Bearer token required) |
+| POST | `/lessons` | Create lesson (ADMIN / owning LECTURER) |
+| PUT | `/lessons/{id}` | Update whole lesson (ADMIN / owning LECTURER) |
+| PATCH | `/lessons/{id}` | Update part of a lesson (ADMIN / owning LECTURER) |
+| DELETE | `/lessons/{id}` | Delete lesson (ADMIN / owning LECTURER) |
+| GET | `/enrollments?limit=20` | List accessible enrollments (Bearer token required) |
+| GET | `/enrollments/{id}` | Enrollment detail (Bearer token required) |
+| POST | `/enrollments` | Student enrolls self; ADMIN can enroll any student |
+| PUT / PATCH | `/enrollments/{id}` | Update enrollment (ADMIN only) |
+| DELETE | `/enrollments/{id}` | Remove enrollment (ADMIN only) |
+| GET | `/assignments?limit=20` | List accessible assignments (Bearer token required) |
+| GET | `/assignments/{id}` | Assignment detail (Bearer token required) |
+| POST / PUT / PATCH / DELETE | `/assignments` or `/assignments/{id}` | Manage assignments (ADMIN / owning LECTURER) |
+| GET | `/submissions?limit=20` | List accessible submissions (Bearer token required) |
+| GET | `/submissions/{id}` | Submission detail (Bearer token required) |
+| POST / PUT / PATCH / DELETE | `/submissions` or `/submissions/{id}` | Manage submissions under role and ownership rules |
 
 Example request bodies:
 
@@ -92,6 +104,17 @@ Business rules enforced by the API:
   a student cannot enroll twice in the same course.
 - List endpoints are limited (default 20, max 100) and use `select_related` /
   `prefetch_related` to avoid N+1 queries.
+- Course list/detail remain public; API writes and related LMS resources enforce
+  JWT, role, course ownership, or enrollment membership as appropriate.
+- Students can read only enrolled course content and their own submissions.
+  Students cannot change grades or revise a graded submission; only the course
+  lecturer or ADMIN can grade, and only ADMIN can delete submissions.
+- Configure `JWT_SECRET` in `.env` with a random secret of at least 32
+  characters. Access tokens use HS256 and expire after 30 minutes by default.
+- `createsuperuser` assigns the API role `ADMIN`; other newly created users
+  retain the default `STUDENT` role unless their role is explicitly changed.
+- Automated Module 8 security results are recorded in
+  [`docs/security-testing-modul8.md`](./docs/security-testing-modul8.md).
 
 ## Requirements
 
@@ -108,6 +131,8 @@ cd uts-pss-15869
 
 # 2. environment file
 copy .env.example .env
+# Set DJANGO_SECRET_KEY (50+ characters) and JWT_SECRET (32+ characters)
+# to separate random values before starting the application.
 
 # 3. build and start both containers (app + db)
 docker compose build
@@ -144,9 +169,17 @@ docker compose exec app python manage.py ...
 DB_NAME=lms_db
 DB_USER=lms_user
 DB_PASSWORD=lms_password
+DJANGO_SECRET_KEY=<random-secret-at-least-50-characters>
+DJANGO_DEBUG=True
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
+JWT_SECRET=<different-random-secret-at-least-32-characters>
+JWT_ACCESS_MINUTES=30
 ```
 
+Generate distinct secrets with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 `config/settings.py` reads these from the environment (`HOST=db`, `PORT=5432`).
+Set `DJANGO_DEBUG=False`, configure production `DJANGO_ALLOWED_HOSTS`, and
+terminate HTTPS at a trusted reverse proxy before deploying publicly.
 
 ## Project Structure
 
