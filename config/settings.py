@@ -156,3 +156,24 @@ if not JWT_SECRET or len(JWT_SECRET) < 32:
 JWT_ACCESS_MINUTES = int(os.environ.get("JWT_ACCESS_MINUTES", "30"))
 if JWT_ACCESS_MINUTES <= 0:
     raise ImproperlyConfigured("JWT_ACCESS_MINUTES must be greater than zero")
+
+REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/1")
+CACHES = {
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": REDIS_URL,
+        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+        "TIMEOUT": 300,
+        "KEY_PREFIX": "simple_lms",
+    },
+    "sessions": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": os.environ.get("REDIS_SESSION_URL", "redis://redis:6379/2"),
+        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+        "KEY_PREFIX": "simple_lms_session",
+    },
+}
+
+SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+SESSION_CACHE_ALIAS = "sessions"
+SESSION_COOKIE_AGE = 1800

@@ -18,11 +18,13 @@ from django.conf import settings  # type: ignore[reportMissingModuleSource]
 from django.contrib import admin  # type: ignore[reportMissingModuleSource]
 from django.urls import include, path  # type: ignore[reportMissingModuleSource]
 from catalog.api import api
+from config.session_views import session_demo
 
 urlpatterns = [
     # Django Admin
     path("admin/", admin.site.urls),
     path("api/", api.urls),
+    path("session-demo/", session_demo),
 ]
 
 # Django Debug Toolbar hanya aktif saat development

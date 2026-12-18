@@ -1,12 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
 
-from ninja import NinjaAPI  # type: ignore[import-not-found]
-from ninja import Schema # type: ignore[import-not-found]
-from django.shortcuts import get_object_or_404 # type: ignore[import-not-found]
+from django.core.cache import cache
+from django.db import IntegrityError, transaction  # type: ignore[import-not-found]
+from django.shortcuts import get_object_or_404  # type: ignore[import-not-found]
 from django.utils import timezone
-from django.db import IntegrityError, transaction # type: ignore[import-not-found]
-from ninja.errors import HttpError #type: ignore[import-not-found]
+from ninja import NinjaAPI  # type: ignore[import-not-found]
+from ninja import Schema  # type: ignore[import-not-found]
+from ninja.errors import HttpError  # type: ignore[import-not-found]
+from catalog.cache_utils import (
+    invalidate_course_assignments_cache,
+    invalidate_course_cache,
+    invalidate_course_lessons_cache,
+)
 from catalog.models import (
     Assignment,
     Course,
@@ -57,39 +63,56 @@ def to_course_out(course):
     }  
 
 @api.get("/courses", response=list[CourseOut])
-
 def list_courses(request, limit: int = 20):
     limit = max(1, min(limit, 100))
-    courses = Course.objects.select_related("lecturer").order_by("code")[:limit]
-    return [to_course_out(course) for course in courses]
+    key = f"courses:list:limit:{limit}"
+    data = cache.get(key)
+    if data is None:
+        courses = Course.objects.select_related("lecturer").order_by("code")[:limit]
+        data = [to_course_out(course) for course in courses]
+        cache.set(key, data, timeout=120)
+    return data
+
 
 @api.get("/courses/{course_id}", response=CourseOut)
-
 def detail_course(request, course_id: int):
+    key = f"course:detail:{course_id}"
+    data = cache.get(key)
+    if data is not None:
+        return data
+
     course = get_object_or_404(
         Course.objects.select_related("lecturer"), pk=course_id
     )
-    return to_course_out(course)
+    data = to_course_out(course)
+    cache.set(key, data, timeout=300)
+    return data
 
 
 # ==============================================================================
 # API Course dan Lesson
 
 @api.get("/courses/{course_id}/lessons", auth=jwt_auth)
-
 def course_lessons(request, course_id: int):
-    course = get_object_or_404(
-        Course.objects.prefetch_related("lessons"), pk=course_id
-    )
+    course = get_object_or_404(Course, pk=course_id)
     if not can_view_course_content(request.auth, course):
         raise HttpError(403, "Forbidden")
-    return {
+
+    key = f"course:lessons:{course_id}"
+    data = cache.get(key)
+    if data is not None:
+        return data
+
+    lessons = Lesson.objects.filter(course=course).order_by("order")
+    data = {
         "course_code": course.code,
         "lessons": [
             {"id": lesson.id, "title": lesson.title, "order": lesson.order}
-            for lesson in course.lessons.all()
-         ],
+            for lesson in lessons
+        ],
     }
+    cache.set(key, data, timeout=300)
+    return data
 
 
 
@@ -103,7 +126,6 @@ class CourseIn(Schema):
     description: str = ""
 
 @api.post("/courses", auth=jwt_auth, response={201: CourseOut})
-
 def create_course(request, payload: CourseIn):
     require_roles(request.auth, "ADMIN", "LECTURER")
     if (
@@ -132,6 +154,7 @@ def create_course(request, payload: CourseIn):
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah ada")
 
+    invalidate_course_cache(course.pk)
     return 201, to_course_out(course)
 
 # ==============================================================================
@@ -180,6 +203,8 @@ def update_course(request, course_id: int, payload: CourseUpdate):
             course.save()
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah digunakan")
+
+    invalidate_course_cache(course.pk)
     return to_course_out(course)
 
 # =============================================================================
@@ -245,6 +270,7 @@ def patch_course(request, course_id: int, payload: CoursePatch):
     except IntegrityError:
         raise HttpError(400, "Kode Course sudah digunakan")
 
+    invalidate_course_cache(course.pk)
     return to_course_out(course)
 
 # =============================================================================
@@ -254,7 +280,9 @@ def delete_course(request, course_id: int):
     course = get_object_or_404(Course, pk=course_id)
     if not can_manage_course(request.auth, course):
         raise HttpError(403, "Forbidden")
+    old_id = course.pk
     course.delete()
+    invalidate_course_cache(old_id)
     return 204, None
 
 
@@ -346,6 +374,7 @@ def create_lesson(request, payload: LessonIn):
             )
     except IntegrityError:
         raise HttpError(400, "Order sudah digunakan pada Course ini")
+    invalidate_course_lessons_cache(course.pk)
     return 201, to_lesson_out(lesson)
 
 
@@ -373,6 +402,7 @@ def update_lesson(request, lesson_id: int, payload: LessonUpdate):
             lesson.save()
     except IntegrityError:
         raise HttpError(400, "Order sudah digunakan pada Course ini")
+    invalidate_course_lessons_cache(lesson.course_id, course.pk)
     return to_lesson_out(lesson)
 
 
@@ -392,6 +422,7 @@ def patch_lesson(request, lesson_id: int, payload: LessonPatch):
         raise HttpError(400, "Tidak ada data yang diperbarui")
     if any(value is None for value in data.values()):
         raise HttpError(400, "Field tidak boleh null")
+    old_course_id = lesson.course_id
     if "course_id" in data:
         course = get_object_or_404(Course, pk=data["course_id"])
         if not can_manage_course(request.auth, course):
@@ -412,6 +443,7 @@ def patch_lesson(request, lesson_id: int, payload: LessonPatch):
             lesson.save()
     except IntegrityError:
         raise HttpError(400, "Order sudah digunakan pada Course ini")
+    invalidate_course_lessons_cache(old_course_id, lesson.course_id)
     return to_lesson_out(lesson)
 
 
@@ -423,7 +455,9 @@ def delete_lesson(request, lesson_id: int):
     )
     if not can_manage_course(request.auth, lesson.course):
         raise HttpError(403, "Forbidden")
+    course_id = lesson.course_id
     lesson.delete()
+    invalidate_course_lessons_cache(course_id)
     return 204, None
 
 
@@ -630,6 +664,7 @@ def save_assignment(assignment, data, user):
     if not data:
         raise HttpError(400, "Tidak ada data yang diperbarui")
 
+    old_course_id = assignment.course_id
     if "course_id" in data:
         if data["course_id"] is None:
             raise HttpError(400, "Course tidak boleh null")
@@ -670,6 +705,7 @@ def save_assignment(assignment, data, user):
 
     with transaction.atomic():
         assignment.save()
+    invalidate_course_assignments_cache(old_course_id, assignment.course_id)
     return to_assignment_out(assignment)
 
 
@@ -687,6 +723,34 @@ def list_assignments(request, limit: int = 20):
         raise HttpError(403, "Forbidden")
     assignments = assignments.order_by("id")[:limit]
     return [to_assignment_out(assignment) for assignment in assignments]
+
+
+@api.get(
+    "/courses/{course_id}/assignments",
+    auth=jwt_auth,
+    response=list[AssignmentOut],
+)
+def course_assignments(request, course_id: int):
+    course = get_object_or_404(Course, pk=course_id)
+    if not can_view_course_content(request.auth, course):
+        raise HttpError(403, "Forbidden")
+
+    key = f"course:assignments:{course_id}"
+    data = cache.get(key)
+    if data is not None:
+        return data
+
+    assignments = Assignment.objects.select_related("course").filter(
+        course=course
+    ).order_by("id")
+    data = [to_assignment_out(assignment) for assignment in assignments]
+    for item in data:
+        if hasattr(item["deadline"], "isoformat"):
+            item["deadline"] = item["deadline"].isoformat(
+                timespec="milliseconds"
+            ).replace("+00:00", "Z")
+    cache.set(key, data, timeout=120)
+    return data
 
 
 @api.get(
@@ -767,7 +831,9 @@ def delete_assignment(request, assignment_id: int):
     )
     if not can_manage_course(request.auth, assignment.course):
         raise HttpError(403, "Forbidden")
+    course_id = assignment.course_id
     assignment.delete()
+    invalidate_course_assignments_cache(course_id)
     return 204, None
 
 
